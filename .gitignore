@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Builds
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+*.iml
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+deploy/.env
+*.pem
+*.key
+*.keystore
+*.jks
+
+# Backups & Local Storage
+deploy/backup/*.sql*
+deploy/data/
+minio_data/
+pgdata/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

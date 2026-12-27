@@ -1,0 +1,878 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum StaffScope {
+  HQ
+  BRANCH
+  MULTI_BRANCH
+}
+
+enum UserType {
+  CLIENT
+  STAFF
+  COLLECTOR
+}
+
+enum KycStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum BranchStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum LedgerAccountType {
+  BRANCH_VAULT
+  OPERATIONS_FLOAT
+  CLIENT_CUSTODY
+  COLLECTOR_CASH
+  INTER_BRANCH_CLEARING
+  LOAN_PORTFOLIO
+  INTEREST_EXPENSE
+  MFI_REVENUE
+}
+
+enum PostingDirection {
+  DEBIT
+  CREDIT
+}
+
+enum CompoundingFrequency {
+  DAILY
+  MONTHLY
+  QUARTERLY
+  MATURITY
+}
+
+enum InterestPayoutMode {
+  CAPITALIZED
+  PAID_TO_WALLET
+}
+
+enum RecurringFrequency {
+  DAILY
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+}
+
+enum GoalStatus {
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum GoalWithdrawalPolicy {
+  CREATOR_ONLY
+  MAJORITY_VOTE
+  UNANIMOUS
+}
+
+enum LoanCollateralMode {
+  PORTFOLIO_BACKED
+  UNSECURED
+}
+
+enum LoanStatus {
+  PENDING_BRANCH
+  PENDING_HQ_COMMITTEE
+  APPROVED
+  ACTIVE
+  REPAID
+  DEFAULTED
+  REJECTED
+}
+
+enum PolicyStatus {
+  PENDING_ACTIVATION
+  ACTIVE
+  PAYING_INSTALLMENTS
+  SUSPENDED
+  CANCELLED
+  EXPIRED
+}
+
+enum ClaimStatus {
+  SUBMITTED
+  VERIFIED_BY_BRANCH
+  FORWARDED_TO_INSURER
+  APPROVED
+  PAID
+  REJECTED
+}
+
+enum EodStatus {
+  OPEN
+  SUBMITTED
+  VERIFIED
+  VARIANCE_FLAGGED
+}
+
+enum MakerCheckerStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ============================================================================
+// MULTI-BRANCH ORGANIZATION, RBAC & AUDIT
+// ============================================================================
+
+model Branch {
+  id                 String       @id @default(uuid())
+  code               String       @unique
+  name               String
+  region             String
+  city               String
+  address            String       @default("")
+  phone              String       @default("")
+  email              String       @default("")
+  isHeadquarters     Boolean      @default(false)
+  vaultCashLimit     Decimal      @default(50000000) @db.Decimal(18, 2)
+  loanApprovalLimit  Decimal      @default(2000000) @db.Decimal(18, 2)
+  status             BranchStatus @default(ACTIVE)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  staffAssignments   StaffBranchAssignment[]
+  clients            User[]                     @relation("UserHomeBranch")
+  ledgerAccounts     LedgerAccount[]
+  goals              Goal[]
+  loans              Loan[]
+  insurancePolicies  InsuranceSubscription[]
+  collectorZones     CollectorZone[]
+  collectors         CollectorProfile[]
+  eodSheets          CollectorEodReconciliation[]
+  homeWalletTxns     WalletTransaction[]        @relation("WalletTxnHomeBranch")
+  originWalletTxns   WalletTransaction[]        @relation("WalletTxnOriginBranch")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  slug        String   @unique
+  name        String
+  description String   @default("")
+  isHqOnly    Boolean  @default(false)
+  permissions String[]
+  createdAt   DateTime @default(now())
+
+  assignments StaffBranchAssignment[]
+}
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  phone             String?   @unique
+  passwordHash      String
+  fullName          String
+  userType          UserType  @default(CLIENT)
+  homeBranchId      String?
+  homeBranch        Branch?   @relation("UserHomeBranch", fields: [homeBranchId], references: [id])
+  kycStatus         KycStatus @default(PENDING)
+  nationalIdNumber  String?
+  dateOfBirth       DateTime?
+  avatarUrl         String?
+  language          String    @default("en")
+  isActive          Boolean   @default(true)
+  clientCode        String?   @unique
+  refreshTokenHash  String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  staffAssignments  StaffBranchAssignment[]
+  wallet            Wallet?
+  goals             Goal[]
+  goalMemberships   GoalMember[]
+  loans             Loan[]
+  insurancePolicies InsuranceSubscription[]
+  insuranceClaims   InsuranceClaim[]
+  collectorProfile  CollectorProfile?
+  notifications     Notification[]
+  notifPrefs        NotificationPreference?
+  referralCode      ReferralCode?
+  referralsSent     Referral[]                  @relation("ReferrerUser")
+  referredBy        Referral?                   @relation("ReferredUser")
+  subscriptions     UserSubscription[]
+  courseProgress    UserCourseProgress[]
+  aiConversations   AiConversation[]
+  aiMemories        ClientMemoryItem[]
+  auditLogs         AuditLog[]
+}
+
+model StaffBranchAssignment {
+  id        String     @id @default(uuid())
+  userId    String
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleId    String
+  role      Role       @relation(fields: [roleId], references: [id])
+  scope     StaffScope @default(BRANCH)
+  branchId  String?
+  branch    Branch?    @relation(fields: [branchId], references: [id])
+  createdAt DateTime   @default(now())
+
+  @@unique([userId, roleId, branchId])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actorUserId  String?
+  actorUser    User?    @relation(fields: [actorUserId], references: [id])
+  branchId     String?
+  action       String
+  resourceType String
+  resourceId   String?
+  outcome      String   @default("SUCCESS")
+  metadata     Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+}
+
+model MakerCheckerRequest {
+  id           String             @id @default(uuid())
+  branchId     String?
+  actionType   String
+  payload      Json
+  requestedBy  String
+  reviewedBy   String?
+  status       MakerCheckerStatus @default(PENDING)
+  reviewNote   String?
+  createdAt    DateTime           @default(now())
+  reviewedAt   DateTime?
+}
+
+// ============================================================================
+// DOUBLE-ENTRY LEDGER (SINGLE OPERATING CURRENCY)
+// ============================================================================
+
+model LedgerAccount {
+  id          String            @id @default(uuid())
+  code        String            @unique
+  name        String
+  accountType LedgerAccountType
+  branchId    String?
+  branch      Branch?           @relation(fields: [branchId], references: [id])
+  ownerUserId String?
+  currency    String            @default("XAF")
+  balance     Decimal           @default(0) @db.Decimal(18, 2)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  postings    LedgerPosting[]
+}
+
+model LedgerJournalEntry {
+  id                  String   @id @default(uuid())
+  reference           String   @unique
+  idempotencyKey      String?  @unique
+  description         String
+  homeBranchId        String?
+  originatingBranchId String?
+  createdBy           String?
+  createdAt           DateTime @default(now())
+
+  postings            LedgerPosting[]
+}
+
+model LedgerPosting {
+  id             String             @id @default(uuid())
+  journalEntryId String
+  journalEntry   LedgerJournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  accountId      String
+  account        LedgerAccount      @relation(fields: [accountId], references: [id])
+  direction      PostingDirection
+  amount         Decimal            @db.Decimal(18, 2)
+  createdAt      DateTime           @default(now())
+}
+
+// ============================================================================
+// SINGLE-CURRENCY WALLET
+// ============================================================================
+
+model Wallet {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currency         String   @default("XAF")
+  availableBalance Decimal  @default(0) @db.Decimal(18, 2)
+  pendingDeposit   Decimal  @default(0) @db.Decimal(18, 2)
+  pendingWithdraw  Decimal  @default(0) @db.Decimal(18, 2)
+  updatedAt        DateTime @updatedAt
+
+  transactions     WalletTransaction[]
+}
+
+model WalletTransaction {
+  id                  String   @id @default(uuid())
+  walletId            String
+  wallet              Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  homeBranchId        String
+  homeBranch          Branch   @relation("WalletTxnHomeBranch", fields: [homeBranchId], references: [id])
+  originatingBranchId String
+  originatingBranch   Branch   @relation("WalletTxnOriginBranch", fields: [originatingBranchId], references: [id])
+  type                String
+  channel             String
+  amount              Decimal  @db.Decimal(18, 2)
+  feeAmount           Decimal  @default(0) @db.Decimal(18, 2)
+  status              String   @default("completed")
+  reference           String   @unique
+  receiptNumber       String?  @unique
+  idempotencyKey      String?  @unique
+  description         String   @default("")
+  createdAt           DateTime @default(now())
+}
+
+// ============================================================================
+// MFI SAVINGS PRODUCTS (REPLACES AWG INVESTMENT MARKETS)
+// ============================================================================
+
+model SavingsProductType {
+  id          String           @id @default(uuid())
+  slug        String           @unique
+  name        String
+  description String           @default("")
+  products    SavingsProduct[]
+}
+
+model SavingsProduct {
+  id                       String               @id @default(uuid())
+  code                     String               @unique
+  name                     String
+  description              String               @default("")
+  typeId                   String
+  type                     SavingsProductType   @relation(fields: [typeId], references: [id])
+  currency                 String               @default("XAF")
+  annualInterestRate       Decimal              @db.Decimal(6, 3)
+  compoundingFrequency     CompoundingFrequency @default(MONTHLY)
+  interestPayoutMode       InterestPayoutMode   @default(CAPITALIZED)
+  minOpeningDeposit        Decimal              @default(0) @db.Decimal(18, 2)
+  minRecurringDeposit      Decimal              @default(0) @db.Decimal(18, 2)
+  minBalance               Decimal              @default(0) @db.Decimal(18, 2)
+  maxBalance               Decimal?             @db.Decimal(18, 2)
+  lockInMonths             Int                  @default(0)
+  minTermMonths            Int                  @default(0)
+  maxTermMonths            Int                  @default(120)
+  earlyWithdrawalAllowed   Boolean              @default(true)
+  earlyWithdrawalPenaltyPct Decimal             @default(0) @db.Decimal(6, 3)
+  noticePeriodDays         Int                  @default(0)
+  maintenanceFeeMonthly    Decimal              @default(0) @db.Decimal(18, 2)
+  liquidityLabel           String               @default("Instant")
+  brochureUrl              String?
+  enabledBranchIds         String[]             @default([])
+  isActive                 Boolean              @default(true)
+  createdAt                DateTime             @default(now())
+  updatedAt                DateTime             @updatedAt
+
+  goals                    Goal[]
+  accruals                 SavingsInterestAccrual[]
+}
+
+model SavingsInterestAccrual {
+  id               String         @id @default(uuid())
+  goalId           String
+  goal             Goal           @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  savingsProductId String
+  savingsProduct   SavingsProduct @relation(fields: [savingsProductId], references: [id])
+  accrualDate      DateTime
+  principalBase    Decimal        @db.Decimal(18, 2)
+  annualRatePct    Decimal        @db.Decimal(6, 3)
+  interestAmount   Decimal        @db.Decimal(18, 2)
+  capitalized      Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+
+  @@unique([goalId, accrualDate])
+}
+
+// ============================================================================
+// GOALS (LINKED 1:1 TO AN MFI SAVINGS PRODUCT)
+// ============================================================================
+
+model GoalCategory {
+  id    String @id @default(uuid())
+  slug  String @unique
+  name  String
+  icon  String
+  goals Goal[]
+}
+
+model Goal {
+  id                    String               @id @default(uuid())
+  userId                String
+  user                  User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branchId              String
+  branch                Branch               @relation(fields: [branchId], references: [id])
+  categoryId            String
+  category              GoalCategory         @relation(fields: [categoryId], references: [id])
+  savingsProductId      String
+  savingsProduct        SavingsProduct       @relation(fields: [savingsProductId], references: [id])
+  title                 String
+  description           String               @default("")
+  currency              String               @default("XAF")
+  targetAmount          Decimal              @db.Decimal(18, 2)
+  currentPrincipal      Decimal              @default(0) @db.Decimal(18, 2)
+  accruedInterest       Decimal              @default(0) @db.Decimal(18, 2)
+  totalDeposits         Decimal              @default(0) @db.Decimal(18, 2)
+  totalWithdrawals      Decimal              @default(0) @db.Decimal(18, 2)
+  recurringAmount       Decimal              @default(0) @db.Decimal(18, 2)
+  recurringFrequency    RecurringFrequency   @default(MONTHLY)
+  targetDate            DateTime
+  maturityDate          DateTime?
+  status                GoalStatus           @default(ACTIVE)
+  isGroupGoal           Boolean              @default(false)
+  withdrawalPolicy      GoalWithdrawalPolicy @default(CREATOR_ONLY)
+  voteApprovalThreshold Int                  @default(50)
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  members               GoalMember[]
+  invitations           GoalInvitation[]
+  transactions          GoalTransaction[]
+  withdrawalRequests    GoalWithdrawalRequest[]
+  freezes               GoalFreeze[]
+  accruals              SavingsInterestAccrual[]
+}
+
+model GoalMember {
+  id                String   @id @default(uuid())
+  goalId            String
+  goal              Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role              String   @default("member")
+  contributedAmount Decimal  @default(0) @db.Decimal(18, 2)
+  totalWithdrawals  Decimal  @default(0) @db.Decimal(18, 2)
+  ownershipPct      Decimal  @default(0) @db.Decimal(6, 2)
+  joinedAt          DateTime @default(now())
+
+  @@unique([goalId, userId])
+}
+
+model GoalInvitation {
+  id              String   @id @default(uuid())
+  goalId          String
+  goal            Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  inviteeContact  String
+  inviterName     String
+  token           String   @unique
+  status          String   @default("pending")
+  createdAt       DateTime @default(now())
+}
+
+model GoalTransaction {
+  id             String   @id @default(uuid())
+  goalId         String
+  goal           Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  userId         String
+  type           String
+  amount         Decimal  @db.Decimal(18, 2)
+  penaltyAmount  Decimal  @default(0) @db.Decimal(18, 2)
+  channel        String   @default("wallet")
+  receiptNumber  String?
+  idempotencyKey String?  @unique
+  note           String   @default("")
+  createdAt      DateTime @default(now())
+}
+
+model GoalWithdrawalRequest {
+  id                String               @id @default(uuid())
+  goalId            String
+  goal              Goal                 @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  requesterId       String
+  requestedAmount   Decimal              @db.Decimal(18, 2)
+  approvalThreshold Int                  @default(50)
+  status            String               @default("pending")
+  votingDeadline    DateTime
+  createdAt         DateTime             @default(now())
+  votes             GoalWithdrawalVote[]
+}
+
+model GoalWithdrawalVote {
+  id           String                @id @default(uuid())
+  requestId    String
+  request      GoalWithdrawalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  voterUserId  String
+  vote         String
+  votingWeight Decimal               @db.Decimal(6, 2)
+  createdAt    DateTime              @default(now())
+
+  @@unique([requestId, voterUserId])
+}
+
+model GoalFreeze {
+  id        String    @id @default(uuid())
+  goalId    String
+  goal      Goal      @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  loanId    String
+  amount    Decimal   @db.Decimal(18, 2)
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  releasedAt DateTime?
+}
+
+// ============================================================================
+// LOANS (SAVINGS-GOAL-BACKED LTV & UNSECURED + HQ COMMITTEE ESCALATION)
+// ============================================================================
+
+model LoanProduct {
+  id                   String             @id @default(uuid())
+  code                 String             @unique
+  name                 String
+  category             String
+  description          String             @default("")
+  currency             String             @default("XAF")
+  collateralMode       LoanCollateralMode @default(PORTFOLIO_BACKED)
+  maxLtvPercentage     Decimal            @default(80) @db.Decimal(6, 2)
+  annualInterestRate   Decimal            @db.Decimal(6, 3)
+  underwritingFeePct   Decimal            @default(1.5) @db.Decimal(6, 3)
+  minLoanAmount        Decimal            @db.Decimal(18, 2)
+  maxLoanAmount        Decimal            @db.Decimal(18, 2)
+  termMonthsList       Int[]              @default([3, 6, 12, 24])
+  repaymentFrequency   RecurringFrequency @default(MONTHLY)
+  penaltyRateDailyPct  Decimal            @default(0.1) @db.Decimal(6, 3)
+  isActive             Boolean            @default(true)
+  createdAt            DateTime           @default(now())
+
+  loans                Loan[]
+}
+
+model Loan {
+  id                  String          @id @default(uuid())
+  userId              String
+  user                User            @relation(fields: [userId], references: [id])
+  branchId            String
+  branch              Branch          @relation(fields: [branchId], references: [id])
+  productId           String
+  product             LoanProduct     @relation(fields: [productId], references: [id])
+  name                String
+  description         String          @default("")
+  currency            String          @default("XAF")
+  loanAmount          Decimal         @db.Decimal(18, 2)
+  totalRepayable      Decimal         @db.Decimal(18, 2)
+  outstandingBalance  Decimal         @db.Decimal(18, 2)
+  totalRepaid         Decimal         @default(0) @db.Decimal(18, 2)
+  annualInterestRate  Decimal         @db.Decimal(6, 3)
+  underwritingFee     Decimal         @default(0) @db.Decimal(18, 2)
+  termMonths          Int
+  repaymentFrequency  RecurringFrequency @default(MONTHLY)
+  installmentAmount   Decimal         @db.Decimal(18, 2)
+  collateralGoalIds   String[]        @default([])
+  status              LoanStatus      @default(PENDING_BRANCH)
+  daysPastDue         Int             @default(0)
+  approvedBy          String?
+  disbursedAt         DateTime?
+  nextCollectionAt    DateTime?
+  dueDate             DateTime?
+  createdAt           DateTime        @default(now())
+
+  repayments          LoanRepayment[]
+}
+
+model LoanRepayment {
+  id             String   @id @default(uuid())
+  loanId         String
+  loan           Loan     @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  amount         Decimal  @db.Decimal(18, 2)
+  principalPart  Decimal  @db.Decimal(18, 2)
+  interestPart   Decimal  @db.Decimal(18, 2)
+  penaltyPart    Decimal  @default(0) @db.Decimal(18, 2)
+  channel        String   @default("wallet")
+  receiptNumber  String?
+  idempotencyKey String?  @unique
+  createdAt      DateTime @default(now())
+}
+
+// ============================================================================
+// INSURANCE PRODUCTS, POLICIES & CLAIMS
+// ============================================================================
+
+model InsuranceProduct {
+  id                 String                  @id @default(uuid())
+  code               String                  @unique
+  name               String
+  category           String
+  insurerName        String
+  description        String                  @default("")
+  currency           String                  @default("XAF")
+  annualPremium      Decimal                 @db.Decimal(18, 2)
+  coverageAmount     Decimal                 @db.Decimal(18, 2)
+  installmentsCount  Int                     @default(12)
+  waitingPeriodDays  Int                     @default(30)
+  isActive           Boolean                 @default(true)
+  createdAt          DateTime                @default(now())
+
+  subscriptions      InsuranceSubscription[]
+}
+
+model InsuranceSubscription {
+  id                String           @id @default(uuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id])
+  branchId          String
+  branch            Branch           @relation(fields: [branchId], references: [id])
+  productId         String
+  product           InsuranceProduct @relation(fields: [productId], references: [id])
+  policyNumber      String           @unique
+  status            PolicyStatus     @default(PENDING_ACTIVATION)
+  annualPremium     Decimal          @db.Decimal(18, 2)
+  paidAmount        Decimal          @default(0) @db.Decimal(18, 2)
+  beneficiaryName   String           @default("")
+  beneficiaryRel    String           @default("")
+  occupation        String           @default("")
+  startDate         DateTime         @default(now())
+  endDate           DateTime
+  createdAt         DateTime         @default(now())
+
+  claims            InsuranceClaim[]
+}
+
+model InsuranceClaim {
+  id              String                @id @default(uuid())
+  subscriptionId  String
+  subscription    InsuranceSubscription @relation(fields: [subscriptionId], references: [id])
+  userId          String
+  user            User                  @relation(fields: [userId], references: [id])
+  careType        String
+  claimAmount     Decimal               @db.Decimal(18, 2)
+  approvedAmount  Decimal?              @db.Decimal(18, 2)
+  description     String
+  documentUrls    String[]              @default([])
+  status          ClaimStatus           @default(SUBMITTED)
+  reviewerNote    String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+}
+
+// ============================================================================
+// DAILY COLLECTORS, ZONES & EOD RECONCILIATION
+// ============================================================================
+
+model CollectorZone {
+  id          String             @id @default(uuid())
+  branchId    String
+  branch      Branch             @relation(fields: [branchId], references: [id])
+  code        String
+  name        String
+  description String             @default("")
+  collectors  CollectorProfile[]
+
+  @@unique([branchId, code])
+}
+
+model CollectorProfile {
+  id               String                       @id @default(uuid())
+  userId           String                       @unique
+  user             User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branchId         String
+  branch           Branch                       @relation(fields: [branchId], references: [id])
+  zoneId           String?
+  zone             CollectorZone?               @relation(fields: [zoneId], references: [id])
+  collectorCode    String                       @unique
+  dailyFloatLimit  Decimal                      @default(1000000) @db.Decimal(18, 2)
+  cashInHand       Decimal                      @default(0) @db.Decimal(18, 2)
+  commissionRatePct Decimal                     @default(1.5) @db.Decimal(5, 2)
+  isLocked         Boolean                      @default(false)
+  createdAt        DateTime                     @default(now())
+
+  transactions     CollectorTransaction[]
+  eodSheets        CollectorEodReconciliation[]
+}
+
+model CollectorTransaction {
+  id             String           @id @default(uuid())
+  collectorId    String
+  collector      CollectorProfile @relation(fields: [collectorId], references: [id])
+  branchId       String
+  clientUserId   String
+  targetType     String
+  targetId       String?
+  amount         Decimal          @db.Decimal(18, 2)
+  receiptNumber  String           @unique
+  idempotencyKey String           @unique
+  gpsLat         Float?
+  gpsLng         Float?
+  capturedAt     DateTime
+  syncedAt       DateTime         @default(now())
+  status         String           @default("posted")
+}
+
+model CollectorEodReconciliation {
+  id            String           @id @default(uuid())
+  collectorId   String
+  collector     CollectorProfile @relation(fields: [collectorId], references: [id])
+  branchId      String
+  branch        Branch           @relation(fields: [branchId], references: [id])
+  businessDate  DateTime
+  expectedCash  Decimal          @db.Decimal(18, 2)
+  declaredCash  Decimal          @db.Decimal(18, 2)
+  countedCash   Decimal?         @db.Decimal(18, 2)
+  variance      Decimal          @default(0) @db.Decimal(18, 2)
+  denominations Json
+  status        EodStatus        @default(SUBMITTED)
+  verifiedBy    String?
+  note          String?
+  submittedAt   DateTime         @default(now())
+  verifiedAt    DateTime?
+
+  @@unique([collectorId, businessDate])
+}
+
+// ============================================================================
+// EDUCATION, NOTIFICATIONS, REFERRALS, SUBSCRIPTIONS, TIM AI, SETTINGS
+// ============================================================================
+
+model EducationCourse {
+  id               String         @id @default(uuid())
+  title            Json
+  description      Json
+  category         String
+  thumbnailUrl     String?
+  durationMinutes  Int            @default(15)
+  status           String         @default("published")
+  createdAt        DateTime       @default(now())
+  modules          CourseModule[]
+  progress         UserCourseProgress[]
+}
+
+model CourseModule {
+  id       String          @id @default(uuid())
+  courseId String
+  course   EducationCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title    Json
+  orderIdx Int             @default(0)
+  slides   CourseSlide[]
+}
+
+model CourseSlide {
+  id       String       @id @default(uuid())
+  moduleId String
+  module   CourseModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title    Json
+  content  Json
+  videoUrl String?
+  orderIdx Int          @default(0)
+}
+
+model UserCourseProgress {
+  id          String          @id @default(uuid())
+  userId      String
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId    String
+  course      EducationCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  completedPct Int            @default(0)
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([userId, courseId])
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  category  String   @default("alerts")
+  isRead    Boolean  @default(false)
+  route     String?
+  createdAt DateTime @default(now())
+}
+
+model NotificationPreference {
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channels           String[] @default(["in_app", "sms", "push"])
+  proactiveEnabled   Boolean  @default(true)
+  enabledCategories  String[] @default(["milestones", "savings", "coaching", "alerts"])
+  quietHoursStart    String   @default("21:00")
+  quietHoursEnd      String   @default("07:00")
+  language           String   @default("en")
+  updatedAt          DateTime @updatedAt
+}
+
+model ReferralCode {
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code   String @unique
+}
+
+model Referral {
+  id             String   @id @default(uuid())
+  referrerUserId String
+  referrer       User     @relation("ReferrerUser", fields: [referrerUserId], references: [id])
+  referredUserId String   @unique
+  referred       User     @relation("ReferredUser", fields: [referredUserId], references: [id])
+  rewardAmount   Decimal  @default(0) @db.Decimal(18, 2)
+  status         String   @default("pending")
+  createdAt      DateTime @default(now())
+}
+
+model SubscriptionPlan {
+  id           String             @id @default(uuid())
+  slug         String             @unique
+  name         String
+  monthlyPrice Decimal            @db.Decimal(18, 2)
+  currency     String             @default("XAF")
+  features     String[]           @default([])
+  isActive     Boolean            @default(true)
+  subscriptions UserSubscription[]
+}
+
+model UserSubscription {
+  id        String           @id @default(uuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId    String
+  plan      SubscriptionPlan @relation(fields: [planId], references: [id])
+  status    String           @default("active")
+  renewsAt  DateTime
+  createdAt DateTime         @default(now())
+}
+
+model AiConversation {
+  id        String      @id @default(uuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  pageKey   String      @default("general_advisor")
+  updatedAt DateTime    @updatedAt
+  createdAt DateTime    @default(now())
+  messages  AiMessage[]
+}
+
+model AiMessage {
+  id             String         @id @default(uuid())
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String
+  content        String
+  metadata       Json?
+  createdAt      DateTime       @default(now())
+}
+
+model ClientMemoryItem {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  String
+  fact      String
+  createdAt DateTime @default(now())
+}
+
+model MfiSystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

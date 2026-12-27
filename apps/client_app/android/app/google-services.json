@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "678593735305",
+    "project_id": "alphawolfgoals-wealth",
+    "storage_bucket": "alphawolfgoals-wealth.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:678593735305:android:e0d8b385ffa4c7fa42b458",
+        "android_client_info": {
+          "package_name": "com.alphawolfgoals.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDa86FPEBGLR3SZ0_fJVqSCoWzmG4RrGDU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:678593735305:android:083322fea82fff6b42b458",
+        "android_client_info": {
+          "package_name": "com.alphawolfgoals.awg_flutter_client_portal"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDa86FPEBGLR3SZ0_fJVqSCoWzmG4RrGDU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

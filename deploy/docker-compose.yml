@@ -1,0 +1,88 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: awg-mfi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-awg_mfi}
+      POSTGRES_USER: ${POSTGRES_USER:-awg_mfi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ChangeMeStrongPostgres123!}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-awg_mfi}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: awg-mfi-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+
+  minio:
+    image: minio/minio:latest
+    container_name: awg-mfi-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-awgadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-ChangeMeMinio123!}
+    volumes:
+      - miniodata:/data
+
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: awg-mfi-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-awg_mfi}:${POSTGRES_PASSWORD:-ChangeMeStrongPostgres123!}@postgres:5432/${POSTGRES_DB:-awg_mfi}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-replace-with-64-char-random-secret}
+      MINIO_ENDPOINT: http://minio:9000
+      AI_PROVIDER: ${AI_PROVIDER:-deterministic-local}
+    ports:
+      - "3000:3000"
+
+  admin_portal:
+    build:
+      context: ../apps/admin_portal
+      dockerfile: Dockerfile
+    container_name: awg-mfi-admin-portal
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: awg-mfi-caddy
+    restart: unless-stopped
+    depends_on:
+      - api
+      - admin_portal
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  caddydata:
